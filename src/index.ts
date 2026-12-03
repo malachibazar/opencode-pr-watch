@@ -153,6 +153,27 @@ export default Plugin.define({
         return sync(sessionID, { ...base, dismissed: base.dismissed.filter((item) => item !== url) }, url, base.autofix)
       })
 
+    /** Tracks a PR given by URL or number in the session's checkout. Undefined when it is not a pull request. */
+    const watchPull = async (sessionID: string, pull: string) => {
+      const session = await ctx.session.get({ sessionID })
+      const url = await resolvePull(pull, session.location.directory).catch(() => undefined)
+      return url ? track(sessionID, url) : undefined
+    }
+
+    /** What auto-fix is watching, for the /autofix notice and the autofix tool's result. */
+    const describe = (watch: Watch) => {
+      if (!watch.autofix) return "Auto-fix is off for this session."
+      const open = watch.pulls.filter((pull) => !terminal(pull))
+      if (open.length === 0) {
+        const done = watch.pulls.map((pull) => `#${pull.number} is ${pull.status}`).join(", ")
+        return done
+          ? `Auto-fix is on, but ${done}, so there is nothing to watch.`
+          : "Auto-fix is on, but this session has no pull request yet. Watching starts when the agent runs `gh pr create`."
+      }
+      const names = open.map((pull) => `#${pull.number} (${pull.detail})`).join(", ")
+      return `Auto-fix is on for ${names}. The session wakes up when CI fails, review feedback arrives, or a merge conflict appears.`
+    }
+
     const discover = async (sessionID: string) => {
       if (!isWorktree) return
       const session = await ctx.session.get({ sessionID })
@@ -235,10 +256,9 @@ export default Plugin.define({
         ),
       configure: async ({ sessionID, ...patch }) => configure(sessionID, patch),
       track: async ({ sessionID, pull }, context) => {
-        const session = await ctx.session.get({ sessionID })
-        const url = await resolvePull(pull, session.location.directory).catch(() => undefined)
-        if (!url) return context.error("invalid_pull", `Not a pull request: ${pull}`, { pull })
-        return view(sessionID, await track(sessionID, url))
+        const entry = await watchPull(sessionID, pull)
+        if (!entry) return context.error("invalid_pull", `Not a pull request: ${pull}`, { pull })
+        return view(sessionID, entry)
       },
       dismiss: async ({ sessionID, url }) =>
         view(
@@ -268,28 +288,27 @@ export default Plugin.define({
         description: "Wake this session when its PR fails CI, gets review feedback, or conflicts. /autofix [on|off|<PR URL or number>]",
         execute: async ({ sessionID, prompt }) => {
           const argument = prompt.text.trim()
-          if (argument && argument !== "on" && argument !== "off") {
-            const session = await ctx.session.get({ sessionID })
-            const url = await resolvePull(argument, session.location.directory).catch(() => undefined)
-            if (!url) return void (await notify(sessionID, `"${argument}" is not a pull request URL or number.`))
-            await track(sessionID, url)
-          }
-          const before = await status(sessionID)
-          const enable = argument === "off" ? false : argument ? true : !before.autofix
-          const watch = await configure(sessionID, { autofix: enable })
-          if (!enable) return void (await notify(sessionID, "Auto-fix is off for this session."))
-          const open = watch.pulls.filter((pull) => !terminal(pull))
-          if (open.length === 0) {
-            const done = watch.pulls.map((pull) => `#${pull.number} is ${pull.status}`).join(", ")
-            return void (await notify(
-              sessionID,
-              done
-                ? `Auto-fix is on, but ${done}, so there is nothing to watch.`
-                : "Auto-fix is on, but this session has no pull request yet. Watching starts when the agent runs `gh pr create`.",
-            ))
-          }
-          const names = open.map((pull) => `#${pull.number} (${pull.detail})`).join(", ")
-          await notify(sessionID, `Auto-fix is on for ${names}. The session wakes up when CI fails, review feedback arrives, or a merge conflict appears.`)
+          if (argument && argument !== "on" && argument !== "off" && !(await watchPull(sessionID, argument)))
+            return void (await notify(sessionID, `"${argument}" is not a pull request URL or number.`))
+          const enable = argument === "off" ? false : argument ? true : !(await status(sessionID)).autofix
+          await notify(sessionID, describe(await configure(sessionID, { autofix: enable })))
+        },
+      })
+    })
+
+    // Lets the agent turn auto-fix on itself, for sessions nobody types /autofix into, such as scheduled runs.
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: "autofix",
+        description:
+          "Turn on auto-fix for a pull request in this session. From then on the session is woken with a message whenever the PR gets a failing CI check, new review feedback or a merge conflict, and is handed whatever is already outstanding. Call it once, right after opening a PR you are responsible for.",
+        input: Schema.Struct({
+          pull: Schema.String.annotate({ description: "The PR's URL, or its number in this checkout's repository." }),
+        }),
+        options: { codemode: false },
+        execute: async ({ pull }, context) => {
+          if (!(await watchPull(context.sessionID, pull))) throw new Error(`"${pull}" is not a pull request URL or number.`)
+          return { content: describe(await configure(context.sessionID, { autofix: true })) }
         },
       })
     })
