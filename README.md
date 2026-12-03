@@ -37,6 +37,8 @@ OpenCode picks up the change without a restart.
 | `/autofix on` / `/autofix off` | Turn auto-fix on or off. |
 | `/autofix <PR URL or number>` | Watch that PR in this session and turn auto-fix on. |
 
+The agent can turn auto-fix on itself with the `autofix` tool, passing a PR URL or number. Use it in sessions nobody types into, such as ones an automation starts: the agent opens its PR, calls `autofix`, and from then on the session wakes for that PR on its own.
+
 When auto-fix turns on, the session gets everything still outstanding: failing checks, unresolved review threads and merge conflicts. After that, only new activity wakes it. Comments have no resolved state, so they count only when they are new.
 
 The session finds its PR in three ways:
