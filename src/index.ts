@@ -56,7 +56,7 @@ const wakeText = (pull: Pull, lines: readonly string[]) =>
     "",
     ...lines.map((line) => `- ${line}`),
     "",
-    "Auto-fix is on for this PR. Work through each item: check that review feedback is correct before changing code, fix what is actionable, run the relevant checks, then commit and push to the PR branch. Reply to review threads with what you changed or why you disagree, and resolve the ones you addressed. If an item needs a human decision, stop and say so instead of guessing.",
+    `Auto-fix is on for this PR. Work through each item: check that review feedback is correct before changing code, fix what is actionable, run the relevant checks, then commit and push to the PR branch. Reply to review threads with what you changed or why you disagree, and resolve the ones you addressed. Once the fix is pushed, re-request review from each reviewer whose feedback you addressed so they can check it: \`gh pr edit ${pull.number} --add-reviewer <login>\` for a person, or the bot's documented re-review trigger if a push does not start one. If an item needs a human decision, stop and say so instead of guessing.`,
   ].join("\n")
 
 export default Plugin.define({

@@ -2,7 +2,7 @@
 
 An [OpenCode](https://opencode.ai) plugin that keeps a session attached to its GitHub pull request.
 
-- **Auto-fix.** With auto-fix on, the session wakes up by itself when its PR gets a failing CI check, a new review thread or reply, a new comment or changes-requested review, or a merge conflict. The wake-up message lists what happened and asks the agent to fix it and push.
+- **Auto-fix.** With auto-fix on, the session wakes up by itself when its PR gets a failing CI check, a new review thread or reply, a new comment or changes-requested review, or a merge conflict. The wake-up message lists what happened and asks the agent to fix it, push, and re-request review from the reviewers it answered.
 - **PR status in OpenCode Desktop.** A pill above the composer shows the session's PRs: failing, conflict, changes requested, checks running, open, draft, ready to merge, merged or closed. Its menu opens the PR, toggles auto-fix and auto-archive, refreshes, or dismisses a PR. Desktop also notifies you when a PR becomes ready, merges, closes, starts failing or conflicts.
 
 ## Requirements
