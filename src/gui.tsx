@@ -1,4 +1,4 @@
-import { onCleanup } from "solid-js"
+import { createComputed, mapArray, onCleanup } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import {
   ComposerPill,
@@ -51,46 +51,51 @@ const NOTIFY: Partial<Record<PullStatus, (pull: Pull) => { title: string; varian
 export default Plugin.define({
   setup(ctx) {
     const [watches, setWatches] = createStore<Record<string, Watch>>({})
-    const save = (watch: Watch) => setWatches(watch.sessionID, reconcile(watch))
-    const server = () => ctx.servers.get("sidecar")
+    const save = (serverID: string, watch: Watch) => setWatches(`${serverID}\n${watch.sessionID}`, reconcile(watch))
 
-    // Live updates from every location's plugin instance, resubscribed when the server restarts.
-    createKeyed(
-      () => server()?.client,
-      (client) => {
-        const api = client.rpc(PrWatch)
-        onCleanup(api.events.on("updated", (event) => save(event.data)))
-        onCleanup(api.events.on("notice", (event) => void ctx.toast.show({ title: "Auto-fix", description: event.data.text })))
-        onCleanup(
-          api.events.on("changed", (event) => {
-            const message = NOTIFY[event.data.pull.status]?.(event.data.pull)
-            if (!message) return
-            void ctx.attention.notify({
-              ...message,
-              message: event.data.pull.title,
-              session: { server: "sidecar", id: event.data.sessionID },
-              id: event.data.id,
-            })
-          }),
-        )
-      },
-    )
+    // Keep background notifications alive when the user switches servers or sessions.
+    createComputed(mapArray(() => ctx.servers.list(), (serverID) => {
+      createKeyed(
+        () => {
+          const server = ctx.servers.get(serverID)
+          return server?.connected ? server.client : undefined
+        },
+        (client) => {
+          const api = client.rpc(PrWatch)
+          onCleanup(api.events.on("updated", (event) => save(serverID, event.data)))
+          onCleanup(api.events.on("notice", (event) => void ctx.toast.show({ title: "Auto-fix", description: event.data.text })))
+          onCleanup(
+            api.events.on("changed", (event) => {
+              const message = NOTIFY[event.data.pull.status]?.(event.data.pull)
+              if (!message) return
+              void ctx.attention.notify({
+                ...message,
+                message: event.data.pull.title,
+                session: { server: serverID, id: event.data.sessionID },
+                id: event.data.id,
+              })
+            }),
+          )
+        },
+      )
+    }))
 
     // Ask the session's own location for its PRs whenever another session is routed. A location that has not booted
     // yet answers `rpc.unavailable` until its plugins finish loading, so retry a few times.
     createKeyed(
       () => {
         const session = ctx.sessions.current()
-        return session?.server.builtin ? { id: session.id, directory: session.directory } : undefined
+        return session?.server.connected ? { session, client: session.server.client, directory: session.directory } : undefined
       },
-      (session) => {
+      ({ session, client, directory }) => {
         let cancelled = false
         onCleanup(() => (cancelled = true))
         const attempt = (left: number): void => {
-          server()
-            ?.client.rpc(PrWatch)
-            .status({ sessionID: session.id }, { location: { directory: session.directory } })
-            .then(save)
+          client.rpc(PrWatch)
+            .status({ sessionID: session.id }, { location: { directory } })
+            .then((watch) => {
+              if (!cancelled) save(session.server.id, watch)
+            })
             .catch((error: unknown) => {
               if (cancelled) return
               if (left > 0) setTimeout(() => !cancelled && attempt(left - 1), 2_000)
@@ -99,23 +104,22 @@ export default Plugin.define({
         }
         attempt(3)
       },
-      { equals: (a, b) => a.id === b.id && a.directory === b.directory },
+      { equals: (a, b) => a.session.key === b.session.key && a.directory === b.directory && a.client === b.client },
     )
 
     ctx.add(ComposerPill, {
       id: "pulls",
       show: (input) => {
-        if (!input.session.server.builtin) return undefined
-        const watch = watches[input.session.id]
+        const { server, id: sessionID, key, directory } = input.session
+        const watch = watches[key]
         if (!watch || watch.pulls.length === 0) return undefined
-        const sessionID = input.session.id
-        const location = { location: { directory: input.session.directory } }
+        const location = { location: { directory } }
         const rank = (pull: Pull) => ORDER.indexOf(pull.status)
         const pulls = [...watch.pulls].sort((a, b) => rank(a) - rank(b))
         const lead = pulls[0]!
-        const api = () => server()!.client.rpc(PrWatch)
+        const api = () => server.client.rpc(PrWatch)
         const run = (fn: () => Promise<Watch>) => () =>
-          void fn().then(save).catch((error: unknown) =>
+          void fn().then((watch) => save(server.id, watch)).catch((error: unknown) =>
             ctx.toast.show({ variant: "error", title: "PR watch failed", description: String(error) }),
           )
 
