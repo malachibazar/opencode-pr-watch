@@ -29,6 +29,8 @@ Then add it to your **global** `~/.config/opencode/opencode.json`. OpenCode Desk
 
 OpenCode picks up the change without a restart.
 
+For remote sessions, install the plugin on both the computer running Desktop and the server hosting the session. Desktop renders the pill; the session's server supplies its PR status and handles its actions.
+
 ## Use
 
 | Command | Effect |
@@ -66,6 +68,7 @@ The session finds its PR in three ways:
 ```sh
 bun install
 bun run typecheck
+bun --conditions=browser test   # exercises the Desktop GUI with Solid's browser runtime
 bun run build   # rebuilds dist/gui-experimental.cjs, the Desktop UI
 ```
 
