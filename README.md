@@ -3,7 +3,7 @@
 An [OpenCode](https://opencode.ai) plugin that keeps a session attached to its GitHub pull request.
 
 - **Auto-fix.** With auto-fix on, the session wakes up by itself when its PR gets a failing CI check, a new review thread or reply, a new comment or changes-requested review, or a merge conflict. The wake-up message lists what happened and asks the agent to fix it, push, and re-request review from the reviewers it answered.
-- **PR status in OpenCode Desktop.** A pill above the composer shows the session's PRs: failing, conflict, changes requested, checks running, open, draft, ready to merge, merged or closed. Its menu opens the PR, toggles auto-fix and auto-archive, refreshes, or dismisses a PR. Desktop also notifies you when a PR becomes ready, merges, closes, starts failing or conflicts.
+- **PR status in OpenCode Desktop.** Open chat tabs show PR status and remaining auto-fix wake-ups, even in the background. The pill above the composer opens a menu with review status, conflicts and up to three checks (failures first), plus a link to the full checks list. From there you can open the PR, toggle auto-fix and auto-archive, refresh, or dismiss a PR. Desktop also notifies you when a PR becomes ready, merges, closes, starts failing or conflicts.
 
 ## Requirements
 
@@ -43,6 +43,8 @@ The agent can turn auto-fix on itself with the `autofix` tool, passing a PR URL 
 
 When auto-fix turns on, the session gets everything still outstanding: failing checks, unresolved review threads and merge conflicts. After that, only new activity wakes it. Comments have no resolved state, so they count only when they are new.
 
+`Review ⚡ 2/10` means the PR is waiting for review and has two automatic wake-ups left. The count turns orange at two and red at zero. `Off` means auto-fix is disabled. On older servers that don't send a count, `On` means auto-fix is enabled. For multiple PRs, the tab shows the most urgent status and the lowest remaining count among open PRs. Open the pill for each PR's count.
+
 The session finds its PR in three ways:
 
 - a PR the agent opens with `gh pr create` in that session;
@@ -53,14 +55,14 @@ The session finds its PR in three ways:
 
 - Each OpenCode location polls the PRs of its own sessions once a minute through `gh api graphql`.
 - Wake-ups are queued user messages, so they never interrupt a turn in progress.
-- Auto-fix turns itself off after 10 wake-ups on one PR without the PR becoming ready, so a broken CI loop can't run forever.
+- Each PR gets 10 wake-ups. Reaching ready-to-merge resets its count. If a PR with zero left would wake the session again, auto-fix pauses for the session. Turn it back on to reset the count and pick up outstanding work.
 - Confirmations appear as Desktop toasts, never as session messages, so they never become the agent's input.
 - With auto-archive on, the session is archived once all its PRs are merged or closed.
 
 ## Limits
 
-- The OpenCode plugin API has no slot in the sidebar's session list, so status shows above the composer instead of next to each session.
-- After the OpenCode service restarts, a session's PRs are polled again once its location loads, for example when you open the session.
+- Desktop has no dedicated tab badge slot. The plugin styles horizontal and vertical chat tabs using Desktop's tab markup. Narrow tabs use icons or a color marker and a shorter count. Very small tabs hide badges. The composer pill works independently of that markup.
+- After the OpenCode service restarts, a session's PRs are polled again once its location loads, including when Desktop restores its tab.
 - The GUI plugin API is experimental and may change between OpenCode releases.
 
 ## Develop

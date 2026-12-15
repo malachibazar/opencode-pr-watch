@@ -69,6 +69,7 @@ const QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName headRefOid
+      reviewRequests { totalCount }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl }
@@ -103,6 +104,7 @@ const Response = Schema.Struct({
             mergeable: Schema.String,
             mergeStateStatus: Schema.String,
             reviewDecision: Schema.NullOr(Schema.String),
+            reviewRequests: Schema.NullOr(Schema.Struct({ totalCount: Schema.Number })),
             headRefName: Schema.String,
             headRefOid: Schema.String,
             commits: Nodes(
@@ -230,12 +232,14 @@ export async function fetchPull(url: string): Promise<Snapshot> {
           url: context.detailsUrl,
           failed: FAILED.has(context.conclusion ?? ""),
           pending: context.status !== "COMPLETED",
+          result: context.conclusion ?? context.status,
         }
       : {
           name: context.context,
           url: context.targetUrl,
           failed: FAILED.has(context.state),
           pending: context.state === "PENDING" || context.state === "EXPECTED",
+          result: context.state,
         },
   )
   const failed = checks
@@ -279,6 +283,14 @@ export async function fetchPull(url: string): Promise<Snapshot> {
     return [{ id: review.id, text: `${review.author?.login ?? "unknown"} ${verdict}${body ? `: "${body}"` : ""} (${review.url})` }]
   })
   const conflict = pr.state === "OPEN" && pr.mergeable === "CONFLICTING"
+  const requested = pr.reviewRequests?.totalCount ?? 0
+  const review = [
+    pr.reviewDecision === "CHANGES_REQUESTED" ? "Changes requested"
+      : pr.reviewDecision === "REVIEW_REQUIRED" ? "Review required"
+      : pr.reviewDecision === "APPROVED" ? "Approved" : "",
+    requested ? `${requested} pending` : "",
+    unresolved.length ? `${unresolved.length} unresolved` : "",
+  ].filter(Boolean).join(" · ")
 
   const [status, detail] = ((): [PullStatus, string] => {
     if (pr.state === "MERGED") return ["merged", "Merged"]
@@ -290,9 +302,11 @@ export async function fetchPull(url: string): Promise<Snapshot> {
     if (unresolved.length > 0)
       return ["changes", unresolved.length === 1 ? "1 unresolved thread" : `${unresolved.length} unresolved threads`]
     if (pending > 0) return ["pending", "Checks running"]
+    if (pr.reviewDecision === "REVIEW_REQUIRED") return ["open", "Review required"]
     if (pr.mergeStateStatus === "CLEAN" || pr.mergeStateStatus === "HAS_HOOKS") return ["ready", "Ready to merge"]
     if (pr.mergeStateStatus === "BEHIND") return ["open", "Behind base branch"]
-    if (pr.reviewDecision === "REVIEW_REQUIRED") return ["open", "Review required"]
+    if (requested) return ["open", "Awaiting review"]
+    if (pr.mergeStateStatus === "BLOCKED") return ["open", "Merge blocked"]
     return ["open", "Open"]
   })()
 
@@ -305,6 +319,12 @@ export async function fetchPull(url: string): Promise<Snapshot> {
       branch: pr.headRefName,
       status,
       detail,
+      review,
+      conflict,
+      checks: checks.map(({ name, failed, pending, result }) => ({
+        name,
+        result: failed ? "Failed" : pending ? "Running" : result === "SUCCESS" ? "Passed" : result.toLowerCase(),
+      })),
     },
     terminal: status === "merged" || status === "closed",
     failed,
