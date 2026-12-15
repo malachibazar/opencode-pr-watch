@@ -7,29 +7,40 @@ An [OpenCode](https://opencode.ai) plugin that keeps a session attached to its G
 
 ## Requirements
 
-- OpenCode 2.4 or later. The status pill needs OpenCode Desktop.
+- OpenCode 2.4 or later and Git. Tab badges and the status pill need OpenCode Desktop.
 - The [GitHub CLI](https://cli.github.com), signed in (`gh auth status`).
 
 ## Install
 
-Clone it into your OpenCode config directory and install its dependencies:
+Install from GitHub and follow `master` for automatic updates:
 
 ```sh
-git clone https://github.com/malachibazar/opencode-pr-watch ~/.config/opencode/pr-watch
-cd ~/.config/opencode/pr-watch && bun install
+opencode plugin add 'github:malachibazar/opencode-pr-watch#master'
 ```
 
-Then add it to your **global** `~/.config/opencode/opencode.json`. OpenCode Desktop only loads plugin UIs from the global config.
+This adds the plugin to your global `~/.config/opencode/opencode.json`. OpenCode installs the dependencies and loads the prebuilt Desktop UI. For remote sessions, run the command on both the computer running Desktop and the server hosting the sessions.
+
+### Switching from a local clone
+
+In your global `opencode.json` or `opencode.jsonc`, **replace** `"./pr-watch"` (or the path to your clone) with `"github:malachibazar/opencode-pr-watch#master"`. Keep your other plugins. For example:
 
 ```jsonc
 {
-  "plugins": ["./pr-watch"],
+  "plugins": ["github:malachibazar/opencode-pr-watch#master"],
 }
 ```
 
-OpenCode picks up the change without a restart.
+Save the file. OpenCode reloads the config automatically. You can keep the old clone on disk. Run `opencode plugin list` to verify that `pr-watch` shows the GitHub source instead of a local path.
 
-For remote sessions, install the plugin on both the computer running Desktop and the server hosting the session. Desktop renders the pill; the session's server supplies its PR status and handles its actions.
+### Updates
+
+Keep `#master` in the source. [OpenCode checks the branch](https://opencode.ai/docs/plugins#manage) at startup and every 24 hours, then installs and reloads new commits. If an update fails to load, the previous version stays active. A local clone or a GitHub source without the branch won't update automatically.
+
+To get the latest commit immediately:
+
+```sh
+opencode plugin update 'github:malachibazar/opencode-pr-watch#master'
+```
 
 ## Use
 
@@ -67,14 +78,20 @@ The session finds its PR in three ways:
 
 ## Develop
 
+For local development, clone the repository and use Bun:
+
 ```sh
+git clone https://github.com/malachibazar/opencode-pr-watch ~/.config/opencode/pr-watch
+cd ~/.config/opencode/pr-watch
 bun install
 bun run typecheck
 bun --conditions=browser test   # exercises the Desktop GUI with Solid's browser runtime
-bun run build   # rebuilds dist/gui-experimental.cjs, the Desktop UI
+bun run build:gui
 ```
 
-OpenCode reloads the server part when `src/` changes, and the Desktop UI when `dist/` changes.
+Use `"./pr-watch"` in your global config **instead of** the GitHub entry while developing. OpenCode reloads the server part when `src/` changes and the Desktop UI when `dist/` changes.
+
+Commit `dist/gui-experimental.cjs` with GUI changes. GitHub installs use that bundle directly. Keep the script named `build:gui`: a script named `build` triggers npm's Git dependency preparation during installation.
 
 ## License
 
