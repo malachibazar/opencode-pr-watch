@@ -4,14 +4,17 @@ import {
   ComposerPill,
   createKeyed,
   Plugin,
+  Style,
   type ComposerPillRow,
   type ComposerPillTone,
   type IconName,
 } from "@opencode/plugin/gui"
 import { PrWatch, type Pull, type PullStatus, type Watch } from "./rpc.ts"
+import { active, remaining, tabRule, tabStyles, usage } from "./tabs.ts"
 
 // Most urgent first: the pill shows the most urgent open PR.
 const ORDER: readonly PullStatus[] = ["failing", "conflict", "changes", "pending", "open", "draft", "ready", "merged", "closed"]
+const byUrgency = (a: Pull, b: Pull) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status)
 
 const TONE: Record<PullStatus, ComposerPillTone | undefined> = {
   failing: "danger",
@@ -38,7 +41,30 @@ const ICON: Record<PullStatus, IconName> = {
 }
 
 // The host sizes the pill's menu to its widest row, so long PR titles would stretch it across the window.
-const clip = (text: string, max = 50) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+
+const checkState = (result: string) => {
+  if (result === "Failed") return "failing"
+  if (result === "Running") return "pending"
+  if (result === "Passed") return "ready"
+  return "closed"
+}
+
+function checkRows(pull: Pull, open: () => void): ComposerPillRow[] {
+  if (!pull.checks?.length) return []
+  const rank = (result: string) => ORDER.indexOf(checkState(result))
+  const checks = [...pull.checks].sort((a, b) => rank(a.result) - rank(b.result))
+  const rows: ComposerPillRow[] = checks.slice(0, 3).map(({ name, result }, i) => ({
+    id: `${pull.url}:check:${i}`,
+    label: clip(name, 42),
+    detail: result,
+    icon: ICON[checkState(result)],
+    tone: TONE[checkState(result)],
+    run: open,
+  }))
+  if (checks.length > rows.length) rows.push({ id: `${pull.url}:checks`, label: "View all checks", run: open })
+  return rows
+}
 
 const NOTIFY: Partial<Record<PullStatus, (pull: Pull) => { title: string; variant?: "error" }>> = {
   ready: (pull) => ({ title: `PR #${pull.number} is ready to merge` }),
@@ -80,32 +106,44 @@ export default Plugin.define({
       )
     }))
 
-    // Ask the session's own location for its PRs whenever another session is routed. A location that has not booted
-    // yet answers `rpc.unavailable` until its plugins finish loading, so retry a few times.
-    createKeyed(
-      () => {
-        const session = ctx.sessions.current()
-        return session?.server.connected ? { session, client: session.server.client, directory: session.directory } : undefined
-      },
-      ({ session, client, directory }) => {
-        let cancelled = false
-        onCleanup(() => (cancelled = true))
-        const attempt = (left: number): void => {
-          client.rpc(PrWatch)
-            .status({ sessionID: session.id }, { location: { directory } })
-            .then((watch) => {
-              if (!cancelled) save(session.server.id, watch)
-            })
-            .catch((error: unknown) => {
-              if (cancelled) return
-              if (left > 0) setTimeout(() => !cancelled && attempt(left - 1), 2_000)
-              else console.error("[pr-watch] status failed", error)
-            })
-        }
-        attempt(3)
-      },
-      { equals: (a, b) => a.session.key === b.session.key && a.directory === b.directory && a.client === b.client },
-    )
+    // Seed each tab once, including restored background tabs. Subsequent polls arrive through "updated".
+    const sessions = () => ctx.tabs.list().flatMap((tab) => tab.session ?? [])
+    createComputed(mapArray(sessions, (session) => {
+      createKeyed(
+        () => {
+          const directory = session.location?.directory
+          return !session.pending && session.server.connected && directory ? { client: session.server.client, directory } : undefined
+        },
+        ({ client, directory }) => {
+          let cancelled = false
+          onCleanup(() => (cancelled = true))
+          const attempt = (left: number): void => {
+            client.rpc(PrWatch)
+              .status({ sessionID: session.id }, { location: { directory } })
+              .then((watch) => {
+                if (!cancelled) save(session.server.id, watch)
+              })
+              .catch((error: unknown) => {
+                if (cancelled) return
+                // A location can answer rpc.unavailable while its plugins are loading.
+                if (left > 0) setTimeout(() => !cancelled && attempt(left - 1), 2_000)
+                else console.error("[pr-watch] status failed", error)
+              })
+          }
+          attempt(3)
+        },
+        { equals: (a, b) => a.directory === b.directory && a.client === b.client },
+      )
+    }))
+
+    ctx.add(Style, () => {
+      const rules = sessions().flatMap((session) => {
+        const watch = watches[session.key]
+        if (!session.server.connected || !watch?.pulls.length) return []
+        return tabRule(session.tab, watch, [...watch.pulls].sort(byUrgency)[0]!)
+      })
+      return rules.length ? [tabStyles, ...rules].join("\n") : undefined
+    })
 
     ctx.add(ComposerPill, {
       id: "pulls",
@@ -114,9 +152,9 @@ export default Plugin.define({
         const watch = watches[key]
         if (!watch || watch.pulls.length === 0) return undefined
         const location = { location: { directory } }
-        const rank = (pull: Pull) => ORDER.indexOf(pull.status)
-        const pulls = [...watch.pulls].sort((a, b) => rank(a) - rank(b))
+        const pulls = [...watch.pulls].sort(byUrgency)
         const lead = pulls[0]!
+        const budget = remaining(pulls)
         const api = () => server.client.rpc(PrWatch)
         const run = (fn: () => Promise<Watch>) => () =>
           void fn().then((watch) => save(server.id, watch)).catch((error: unknown) =>
@@ -124,19 +162,31 @@ export default Plugin.define({
           )
 
         const rows: ComposerPillRow[] = [
-          ...pulls.map((pull) => ({
-            id: pull.url,
-            label: `#${pull.number} ${clip(pull.title)}`,
-            icon: ICON[pull.status],
-            tone: TONE[pull.status],
-            detail: pull.detail,
-            run: () => ctx.system.openExternal(pull.url),
-          })),
+          ...pulls.flatMap((pull): ComposerPillRow[] => {
+            const open = () => ctx.system.openExternal(pull.url)
+            const details: ComposerPillRow[] = [{
+              id: pull.url,
+              label: `#${pull.number} ${clip(pull.title, 40)}`,
+              icon: ICON[pull.status],
+              tone: TONE[pull.status],
+              detail: pull.detail,
+              run: open,
+            }]
+            if (!active(pull)) return details
+            if (pull.review && pull.review !== pull.detail)
+              details.push({ id: `${pull.url}:review`, label: "Reviews", detail: pull.review, icon: "comment", run: open })
+            if (pull.conflict && pull.status !== "conflict")
+              details.push({ id: `${pull.url}:conflict`, label: "Merge conflict", icon: "warning", tone: "danger", run: open })
+            if (pulls.length > 1 && watch.autofix && pull.budget)
+              details.push({ id: `${pull.url}:budget`, label: `#${pull.number} wake-ups left`, detail: usage(pull.budget) })
+            return [...details, ...checkRows(pull, () => ctx.system.openExternal(`${pull.url}/checks`))]
+          }),
           {
             id: "autofix",
             label: watch.autofix ? "Auto-fix is on" : "Turn on auto-fix",
+            detail: budget?.left === 0 ? "Limit reached" : watch.autofix && budget ? `${usage(budget)} wake-ups left` : undefined,
             icon: watch.autofix ? "check" : "refresh",
-            tone: watch.autofix ? "success" : undefined,
+            tone: !watch.autofix ? undefined : budget?.left === 0 ? "danger" : budget && budget.left <= 2 ? "warning" : "success",
             run: run(() => api().configure({ sessionID, autofix: !watch.autofix }, location)),
           },
           {
@@ -154,10 +204,12 @@ export default Plugin.define({
           })),
         ]
 
+        const label = `${pulls.length === 1 ? `#${lead.number}` : `${pulls.length} PRs`} · ${lead.detail}`
+        const suffix = !watch.autofix ? "Auto-fix off" : budget ? `⚡︎ ${usage(budget)} left` : "Auto-fix on"
         return {
           icon: ICON[lead.status],
           tone: TONE[lead.status],
-          label: pulls.length === 1 ? `#${lead.number} · ${lead.detail}` : `${pulls.length} PRs · ${lead.detail}`,
+          label: active(lead) ? `${label} · ${suffix}` : label,
           title: pulls.length === 1 ? lead.title : "Pull requests",
           rows,
         }

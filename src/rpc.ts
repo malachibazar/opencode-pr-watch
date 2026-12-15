@@ -24,6 +24,11 @@ export const Pull = Schema.Struct({
   branch: Schema.String,
   status: PullStatus,
   detail: Schema.String,
+  // Optional for saved watches and servers running an older plugin.
+  review: Schema.optionalKey(Schema.String),
+  conflict: Schema.optionalKey(Schema.Boolean),
+  checks: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, result: Schema.String }))),
+  budget: Schema.optionalKey(Schema.Struct({ left: Schema.Number, limit: Schema.Number })),
 })
 export type Pull = typeof Pull.Type
 

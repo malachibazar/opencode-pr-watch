@@ -47,7 +47,10 @@ const view = (sessionID: string, entry: Entry | undefined): Watch => ({
   sessionID,
   autofix: entry?.autofix ?? false,
   archiveOnMerge: entry?.archiveOnMerge ?? false,
-  pulls: Object.values(entry?.pulls ?? {}).map((tracked) => tracked.pull),
+  pulls: Object.values(entry?.pulls ?? {}).map(({ pull, wakes }) => ({
+    ...pull,
+    budget: { left: Math.max(0, MAX_WAKES - wakes), limit: MAX_WAKES },
+  })),
 })
 
 const wakeText = (pull: Pull, lines: readonly string[]) =>
