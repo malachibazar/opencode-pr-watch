@@ -3,6 +3,7 @@
 An [OpenCode](https://opencode.ai) plugin that keeps a session attached to its GitHub pull request.
 
 - **Auto-fix.** With auto-fix on, the session wakes up by itself when its PR gets a failing CI check, a new review thread or reply, a new comment or changes-requested review, or a merge conflict. The wake-up message lists what happened and asks the agent to fix it, push, and re-request review from the reviewers it answered.
+- **PR status on session tabs.** Each watched session's title starts with its PR's status, so Desktop's tabs, the TUI's tabs and session lists all show it. See [Tab status](#tab-status).
 - **PR status in OpenCode Desktop.** The pill above the composer shows the most urgent PR's status and remaining auto-fix wake-ups. Its menu shows review status, conflicts and up to three checks (failures first), plus a link to the full checks list. From there you can open the PR, toggle auto-fix and auto-archive, refresh, or dismiss a PR. Desktop also notifies you when a PR becomes ready, merges, closes, starts failing or conflicts, and shows auto-fix notices as toasts.
 
 ## Requirements
@@ -57,6 +58,33 @@ When auto-fix turns on, the session gets everything still outstanding: failing c
 
 `#12 · Review required · ⚡︎ 2/10 left` means PR #12 is waiting for review and has two automatic wake-ups left. The count turns orange at two and red at zero. `Auto-fix off` means auto-fix is disabled. On older servers that don't send a count, `Auto-fix on` means auto-fix is enabled. For multiple PRs, the pill shows the most urgent status and the lowest remaining count among open PRs. Open the pill for each PR's count and controls.
 
+### Tab status
+
+OpenCode Desktop has no plugin API for tab badges, but every tab shows its session's title. The plugin puts the most urgent PR's status in front of that title, so `🔴⚡ Fix login redirect` means the session's PR is failing and auto-fix is on.
+
+| Mark | PR status |
+| --- | --- |
+| 🔴 | Failing checks |
+| 🟠 | Merge conflict |
+| 💬 | Changes requested |
+| 🟡 | Checks running |
+| 🔵 | Open, for example waiting for review |
+| ⚪ | Draft |
+| 🟢 | Ready to merge |
+| 🟣 | Merged |
+| ⚫ | Closed |
+| ⚡ (after the status) | Auto-fix is on |
+
+The mark follows the PR on every poll. If you rename the session, or OpenCode generates its title, the mark goes back in front of the new title. Dismissing the session's last PR removes it, and a fork drops the mark it copied from its parent.
+
+The mark is part of the stored title, so it also appears in session search and on other clients. To turn tab status off, give the plugin the `tabTitles` option. The next poll removes existing marks:
+
+```jsonc
+{
+  "plugins": [{ "package": "github:malachibazar/opencode-pr-watch#master", "options": { "tabTitles": false } }],
+}
+```
+
 The session finds its PR in three ways:
 
 - a PR the agent opens with `gh pr create` in that session;
@@ -74,7 +102,7 @@ The session finds its PR in three ways:
 
 ## Limits
 
-- Psychoscript GUI plugins cannot add badges to Desktop's native tab strip or inject CSS, so PR status appears in the composer pill and notifications rather than per-tab badges.
+- Psychoscript GUI plugins cannot add badges to Desktop's native tab strip or inject CSS, so tab status is a title mark rather than a styled badge, and it shows no auto-fix count. The composer pill has the details.
 - After the OpenCode service restarts, a session's PRs are polled again once its location loads, including when Desktop restores its tab.
 - The GUI plugin API is experimental and may change between OpenCode releases.
 
