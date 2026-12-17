@@ -1,6 +1,6 @@
 {
   "name": "opencode-pr-watch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "description": "OpenCode plugin that wakes a session when its GitHub PR fails CI, gets review feedback, or conflicts, and shows PR status in OpenCode Desktop.",
@@ -8,21 +8,23 @@
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
+  "files": [
+    "src",
+    "gui"
+  ],
   "scripts": {
-    "build:gui": "vite build",
-    "typecheck": "tsc --noEmit"
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "typecheck:gui": "tsc --noEmit -p gui/tsconfig.json"
   },
   "dependencies": {
-    "@opencode/plugin": "2.4.1",
+    "@opencode/plugin": "2.6.1",
     "effect": "4.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "solid-js": "1.9.17",
-    "typescript": "^7.0.2",
-    "vite": "7.3.7",
-    "vite-plugin-solid": "2.11.10"
+    "typescript": "^7.0.2"
   }
 }

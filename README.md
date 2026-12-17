@@ -3,12 +3,13 @@
 An [OpenCode](https://opencode.ai) plugin that keeps a session attached to its GitHub pull request.
 
 - **Auto-fix.** With auto-fix on, the session wakes up by itself when its PR gets a failing CI check, a new review thread or reply, a new comment or changes-requested review, or a merge conflict. The wake-up message lists what happened and asks the agent to fix it, push, and re-request review from the reviewers it answered.
-- **PR status in OpenCode Desktop.** Open chat tabs show PR status and remaining auto-fix wake-ups, even in the background. The pill above the composer opens a menu with review status, conflicts and up to three checks (failures first), plus a link to the full checks list. From there you can open the PR, toggle auto-fix and auto-archive, refresh, or dismiss a PR. Desktop also notifies you when a PR becomes ready, merges, closes, starts failing or conflicts.
+- **PR status in OpenCode Desktop.** The pill above the composer shows the most urgent PR's status and remaining auto-fix wake-ups. Its menu shows review status, conflicts and up to three checks (failures first), plus a link to the full checks list. From there you can open the PR, toggle auto-fix and auto-archive, refresh, or dismiss a PR. Desktop also notifies you when a PR becomes ready, merges, closes, starts failing or conflicts, and shows auto-fix notices as toasts.
 
 ## Requirements
 
-- OpenCode 2.4 or later and Git. Tab badges and the status pill need OpenCode Desktop.
+- OpenCode 2.6 or later and Git. The composer pill and notifications need OpenCode Desktop.
 - The [GitHub CLI](https://cli.github.com), signed in (`gh auth status`).
+- The first time Desktop loads the Psychoscript GUI, it asks you to enable the plugin and allow `server-write`, which its RPC calls to the server half use.
 
 ## Install
 
@@ -18,7 +19,7 @@ Install from GitHub and follow `master` for automatic updates:
 opencode plugin add 'github:malachibazar/opencode-pr-watch#master'
 ```
 
-This adds the plugin to your global `~/.config/opencode/opencode.json`. OpenCode installs the dependencies and loads the prebuilt Desktop UI. For remote sessions, run the command on both the computer running Desktop and the server hosting the sessions.
+This adds the plugin to your global `~/.config/opencode/opencode.json`. OpenCode installs the dependencies and loads the Psychoscript Desktop UI from `gui/plugin.toml`. For remote sessions, run the command on both the computer running Desktop and the server hosting the sessions.
 
 ### Switching from a local clone
 
@@ -54,7 +55,7 @@ The agent can turn auto-fix on itself with the `autofix` tool, passing a PR URL 
 
 When auto-fix turns on, the session gets everything still outstanding: failing checks, unresolved review threads and merge conflicts. After that, only new activity wakes it. Comments have no resolved state, so they count only when they are new.
 
-`Review ⚡ 2/10` means the PR is waiting for review and has two automatic wake-ups left. The count turns orange at two and red at zero. `Off` means auto-fix is disabled. On older servers that don't send a count, `On` means auto-fix is enabled. For multiple PRs, the tab shows the most urgent status and the lowest remaining count among open PRs. Open the pill for each PR's count.
+`#12 · Review required · ⚡︎ 2/10 left` means PR #12 is waiting for review and has two automatic wake-ups left. The count turns orange at two and red at zero. `Auto-fix off` means auto-fix is disabled. On older servers that don't send a count, `Auto-fix on` means auto-fix is enabled. For multiple PRs, the pill shows the most urgent status and the lowest remaining count among open PRs. Open the pill for each PR's count and controls.
 
 The session finds its PR in three ways:
 
@@ -68,11 +69,12 @@ The session finds its PR in three ways:
 - Wake-ups are queued user messages, so they never interrupt a turn in progress.
 - Each PR gets 10 wake-ups. Reaching ready-to-merge resets its count. If a PR with zero left would wake the session again, auto-fix pauses for the session. Turn it back on to reset the count and pick up outstanding work.
 - Confirmations appear as Desktop toasts, never as session messages, so they never become the agent's input.
+- The Desktop UI is a Psychoscript plugin (`gui/plugin.toml` + `gui/init.js`). It has no build step: Desktop loads the CommonJS source directly and talks to the server half over the `pr-watch` RPC (`status`, `refresh`, `configure`, `dismiss`) and its events (`updated`, `notice`, `changed`).
 - With auto-archive on, the session is archived once all its PRs are merged or closed.
 
 ## Limits
 
-- Desktop has no dedicated tab badge slot. The plugin styles horizontal and vertical chat tabs using Desktop's tab markup. Narrow tabs use icons or a color marker and a shorter count. Very small tabs hide badges. The composer pill works independently of that markup.
+- Psychoscript GUI plugins cannot add badges to Desktop's native tab strip or inject CSS, so PR status appears in the composer pill and notifications rather than per-tab badges.
 - After the OpenCode service restarts, a session's PRs are polled again once its location loads, including when Desktop restores its tab.
 - The GUI plugin API is experimental and may change between OpenCode releases.
 
@@ -85,13 +87,11 @@ git clone https://github.com/malachibazar/opencode-pr-watch ~/.config/opencode/p
 cd ~/.config/opencode/pr-watch
 bun install
 bun run typecheck
-bun --conditions=browser test   # exercises the Desktop GUI with Solid's browser runtime
-bun run build:gui
+bun run typecheck:gui
+bun test
 ```
 
-Use `"./pr-watch"` in your global config **instead of** the GitHub entry while developing. OpenCode reloads the server part when `src/` changes and the Desktop UI when `dist/` changes.
-
-Commit `dist/gui-experimental.cjs` with GUI changes. GitHub installs use that bundle directly. Keep the script named `build:gui`: a script named `build` triggers npm's Git dependency preparation during installation.
+Use `"./pr-watch"` in your global config **instead of** the GitHub entry while developing. OpenCode reloads the server part when `src/` changes, and Desktop reloads the Psychoscript GUI when files under `gui/` change. `gui/` must stay CommonJS (`require` / `module.exports`); `gui/tsconfig.json` checks it against `@opencode/plugin/gui-experimental` declarations.
 
 ## License
 
