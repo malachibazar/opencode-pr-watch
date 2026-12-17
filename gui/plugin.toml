@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "pr-watch"
 name = "PR Watch"
-version = "0.2.0"
-contract = "1.15"
+version = "0.3.1"
+contract = "1.21"
 description = "Shows PR status, checks and auto-fix controls above the composer, and notifies when a PR changes state."
 capabilities = ["server-write"]

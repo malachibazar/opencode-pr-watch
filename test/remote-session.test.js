@@ -72,6 +72,51 @@ function fakeTask() {
   }
 }
 
+// Mirrors the `@opencode/ui` node builders the GUI uses, keeping props and children so tests can
+// find rows and press them.
+function fakeUi() {
+  const box = (kind) => (props, children) => ({ kind, props: props || {}, children: children || [] })
+  return {
+    row: box("row"),
+    col: box("col"),
+    box: box("box"),
+    divider: (props) => ({ kind: "divider", props: props || {}, children: [] }),
+    spacer: (props) => ({ kind: "spacer", props: props || {}, children: [] }),
+    text: (content, props) => ({ kind: "text", content, props: props || {}, children: [] }),
+    icon: (name, props) => ({ kind: "icon", name, props: props || {}, children: [] }),
+  }
+}
+
+function walk(node, out = []) {
+  if (!node || typeof node !== "object") return out
+  out.push(node)
+  for (const child of node.children || []) walk(child, out)
+  return out
+}
+
+function find(root, key) {
+  return walk(root).find((node) => node.props && node.props.key === key)
+}
+
+// A menu row's label, detail and icon by the row's key.
+function labelled(root, key) {
+  const row = find(root, key)
+  const children = (row && row.children) || []
+  const text = (name) => {
+    const node = children.find((child) => child.kind === "text" && child.props.key === name)
+    return node ? node.content : undefined
+  }
+  const icon = children.find((child) => child.kind === "icon")
+  return { row, label: text("label"), detail: text("detail"), icon: icon && icon.name, iconProps: icon && icon.props }
+}
+
+const menuView = {
+  dark: false,
+  reducedMotion: false,
+  Memo: (_key, _version, build) => build(),
+  Handler: (callback) => callback,
+}
+
 function loadCommonJs(file, requireFn, task) {
   const module = { exports: {} }
   const fn = new Function("require", "module", "exports", "task", readFileSync(file, "utf8"))
@@ -84,14 +129,14 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-test("Psychoscript composer pill tracks local and remote sessions and their actions", async () => {
+test("Psychoscript composer pill tracks local and remote sessions and opens its popover menu", async () => {
   const task = fakeTask()
   const format = loadCommonJs(join(root, "gui/format.js"), () => undefined, task)
   const definition = loadCommonJs(
     join(root, "gui/init.js"),
     (name) => {
       if (name === "@opencode/plugin") return { defineWindow: (setup) => ({ setup }) }
-      if (name === "@opencode/ui") return {}
+      if (name === "@opencode/ui") return fakeUi()
       if (name === "./format") return format
       throw new Error(`unexpected require: ${name}`)
     },
@@ -109,6 +154,7 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
   const notifications = []
   const opened = []
   const errors = []
+  let closed = 0
   let onEventPrefix
   let onEventOptions
   let pill
@@ -208,6 +254,11 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
         opened.push(url)
       },
     },
+    Popover: {
+      Close() {
+        closed += 1
+      },
+    },
     Console: {
       Error(...args) {
         errors.push(args)
@@ -251,6 +302,12 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
   ])
 
   const view = () => pill.show({ sessionId: "shared", directory: "/work" })
+  const menu = () => pill.renderMenu(menuView, { sessionId: "shared", directory: "/work" })
+  // Desktop opens a pill's popover only through `renderMenu`; `rows` alone does nothing.
+  expect(typeof pill.renderMenu).toBe("function")
+  expect(view()?.rows).toBeUndefined()
+  expect(pill.renderMenu(menuView, { sessionId: "unknown", directory: "/work" })).toBeNull()
+
   expect(view()?.label).toContain("#11")
   expect(view()?.label).toContain("Auto-fix off")
   // A restored background tab has status before the first navigation.
@@ -259,8 +316,18 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
   expect(view()?.label).toContain("Auto-fix off")
   expect(view()?.title).toBe("remote title")
 
+  const before = menu()
+  expect(labelled(before, "https://github.com/acme/repo/pull/22")).toMatchObject({
+    label: "#22 remote title",
+    detail: "Review required",
+    icon: "branch",
+  })
+  expect(labelled(before, "autofix")).toMatchObject({ label: "Turn on auto-fix", icon: "refresh" })
+  expect(labelled(before, "archive")).toMatchObject({ label: "Auto-archive on merge or close", icon: "archive" })
+
   on("https://linux.example", "configure", ({ autofix }) => ({ ...remoteWatch, autofix }))
-  view().rows.find((row) => row.id === "autofix").run()
+  labelled(menu(), "autofix").row.props.onPress()
+  expect(closed).toBe(1)
   await settle()
   const configureCall = calls.filter((call) => call.method === "configure").at(-1)
   expect(configureCall).toEqual({
@@ -269,11 +336,17 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
     input: { sessionID: "shared", autofix: true },
     options: { server: "https://linux.example", directory: "/work" },
   })
-  expect(view().rows.find((row) => row.id === "autofix").label).toBe("Auto-fix is on")
   expect(view()?.label).toContain("2/10 left")
+  expect(labelled(menu(), "autofix")).toMatchObject({
+    label: "Auto-fix is on",
+    detail: "2/10 wake-ups left",
+    icon: "check",
+  })
+  expect(labelled(menu(), "autofix").iconProps.tone).toBe("warning")
   current = "sidecar"
   expect(view()?.label).toContain("#11")
   expect(view()?.label).toContain("Auto-fix off")
+  expect(closed).toBe(1)
 
   current = "https://linux.example"
   const failure = {
@@ -300,15 +373,27 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
   const multi = view()
   expect(multi.label).toContain("1 check failing")
   expect(multi.label).toContain("2/10 left")
-  expect(multi.rows.filter((row) => row.label.startsWith("job")).map((row) => row.detail)).toEqual([
-    "Failed",
-    "Running",
-    "Passed",
-  ])
-  expect(multi.rows.some((row) => row.label === "Merge conflict")).toBe(true)
-  expect(multi.rows.some((row) => row.id === "https://github.com/acme/repo/pull/33:review")).toBe(true)
-  multi.rows.find((row) => row.id === "https://github.com/acme/repo/pull/33").run()
-  expect(opened.at(-1)).toBe("https://github.com/acme/repo/pull/33")
+
+  const tree = menu()
+  // The most urgent PR comes first, with its checks failures first and capped at three.
+  expect(labelled(tree, failure.url)).toMatchObject({ label: "#33 remote change", detail: "1 check failing", icon: "circle-x" })
+  const checks = ["0", "1", "2"].map((i) => labelled(tree, `${failure.url}:check:${i}`))
+  expect(checks.map((check) => check.label)).toEqual(["job 4", "job 3", "job 0"])
+  expect(checks.map((check) => check.detail)).toEqual(["Failed", "Running", "Passed"])
+  expect(checks.map((check) => check.icon)).toEqual(["circle-x", "status-active", "circle-check"])
+  expect(labelled(tree, `${failure.url}:checks`).label).toBe("View all checks")
+  expect(labelled(tree, `${failure.url}:conflict`)).toMatchObject({ label: "Merge conflict", icon: "warning" })
+  expect(labelled(tree, `${failure.url}:review`)).toMatchObject({ label: "Reviews", detail: "Review required", icon: "comment" })
+  expect(labelled(tree, `${failure.url}:budget`)).toMatchObject({ label: "#33 wake-ups left", detail: "9/10" })
+  expect(labelled(tree, `${failure.url}:budget`).row.props.onPress).toBeUndefined()
+
+  labelled(tree, failure.url).row.props.onPress()
+  expect(opened.at(-1)).toBe(failure.url)
+  expect(closed).toBe(2)
+
+  labelled(tree, `${failure.url}:check:0`).row.props.onPress()
+  expect(opened.at(-1)).toBe(`${failure.url}/checks`)
+  expect(closed).toBe(3)
 
   const merged = { ...failure, status: "merged", detail: "merged" }
   rpcEvents.Fire({
@@ -327,7 +412,13 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
     data: { type: "rpc.pr-watch.notice", data: { id: "notice-1", sessionID: "shared", text: "Auto-fix paused" } },
   })
   await settle()
-  expect(view()?.rows.find((row) => row.id === "https://github.com/acme/repo/pull/33")?.detail).toBe("merged")
+  const afterMerge = menu()
+  expect(labelled(afterMerge, failure.url).detail).toBe("merged")
+  // A merged PR keeps only its header row: no review, conflict, check or budget rows.
+  expect(labelled(afterMerge, failure.url).row.props.hover).toBe("surface-hover")
+  expect(find(afterMerge, `${failure.url}:review`)).toBeUndefined()
+  expect(find(afterMerge, `${failure.url}:checks`)).toBeUndefined()
+  expect(find(afterMerge, `${failure.url}:budget`)).toBeUndefined()
   expect(notifications).toEqual([
     {
       id: "change",
@@ -343,7 +434,8 @@ test("Psychoscript composer pill tracks local and remote sessions and their acti
   on("https://linux.example", "refresh", () => ({
     response: { ok: false, status: 503, json: undefined, text: "location loading", error: "location loading" },
   }))
-  view().rows.find((row) => row.id === "refresh").run()
+  labelled(menu(), "refresh").row.props.onPress()
+  expect(closed).toBe(4)
   await settle()
   expect(toasts.at(-1)).toEqual({
     variant: "error",
